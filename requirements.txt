@@ -1,10 +1,8 @@
 # News-to-Social Spread Tracker - pinned Python packages
+# Python is used only for the producers (RSS / Bluesky -> Kafka). All Spark code is Scala (see build.sbt).
 # Install with:  .venv\Scripts\pip install -r requirements.txt
-# Python 3.13 is the team standard (PySpark 4.2 supports 3.10-3.14).
 
-pyspark==4.2.0          # must match SPARK_VERSION in spark_config.py
-confluent-kafka==2.6.1  # Kafka producer/consumer client (has Windows wheels)
+confluent-kafka==2.6.1  # Kafka producer client (has Windows wheels)
 feedparser==6.0.11      # reading RSS feeds
 websockets==13.1        # Bluesky Jetstream connection
-elasticsearch==9.5.1    # Elasticsearch client (server is 9.5.6)
-requests==2.32.3
+requests==2.32.3        # HTTP (also used by scripts/check_env.py)

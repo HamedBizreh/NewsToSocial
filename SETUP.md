@@ -1,6 +1,8 @@
 # Team setup (Windows)
 
-The servers (Kafka, Elasticsearch, Kibana) run in **Docker**, so everyone gets exactly the same versions and settings from `docker-compose.yml`. Python and Spark run directly on your machine.
+The servers (Kafka, Elasticsearch, Kibana) run in **Docker**, so everyone gets exactly the same versions and settings from `docker-compose.yml`. Spark runs directly on your machine.
+
+**Languages:** all Spark code is **Scala** (course requirement), built with sbt from `build.sbt`. Python is used only for the producers that stream RSS and Bluesky data into Kafka.
 
 Elasticsearch is the project's storage layer (approved by the instructor in place of MongoDB). It serves both courses: Big Data (storing and querying results) and IR (indexing and search).
 
@@ -11,14 +13,15 @@ Elasticsearch is the project's storage layer (approved by the instructor in plac
 | Kafka | 4.4.0 (KRaft, no ZooKeeper) | Docker, `localhost:9092` |
 | Elasticsearch | 9.5.6 (no password, local only) | Docker, `http://localhost:9200` |
 | Kibana | 9.5.6 (optional) | Docker, `http://localhost:5601` |
-| Java | 25 (the setup picks the newest of 25, 21, 17 it finds) | Your machine, for Spark (`JAVA_HOME`) |
-| Python | 3.13 | Your machine, `.venv` |
-| Spark | 4.2.0 (`pyspark`) | Your machine |
-| Spark Kafka connector | `spark-sql-kafka-0-10_2.13:4.2.0` | Downloaded automatically by `spark_config.py` |
-| Elasticsearch Python client | 9.5.1 | Your machine |
+| Java | 25 (the setup picks the newest of 25, 21, 17 it finds) | Your machine (`JAVA_HOME`) |
+| Spark | 4.2.0 (`spark-4.2.0-bin-hadoop3`) | Your machine (`SPARK_HOME`), runs jobs with `spark-submit` |
+| Scala | 2.13.18 | Set in `build.sbt` (Spark 4 uses Scala 2.13) |
+| sbt | 1.12.12 | Your machine; version set in `project/build.properties` |
+| Spark Kafka connector | `spark-sql-kafka-0-10_2.13:4.2.0` | Added at run time by `scripts\run_spark.bat` |
 | Hadoop winutils | 3.3.6 | Your machine, `C:\hadoop` (Spark needs it on Windows) |
+| Python | 3.13 | Your machine, `.venv` (producers only) |
 
-Python packages are pinned in `requirements.txt`.
+Python packages for the producers are pinned in `requirements.txt`.
 
 ## Requirements
 
@@ -34,7 +37,7 @@ Python packages are pinned in `requirements.txt`.
    powershell -ExecutionPolicy Bypass -File .\setup_windows.ps1
    ```
 
-   It checks Java and Python 3.13 (installing them only if missing), sets up winutils and the Python packages, then starts Kafka and Elasticsearch in Docker. The first run downloads the Docker images (about 1.5 GB).
+   It checks Java, Spark 4.2.0, sbt and Python 3.13 (installing them only if missing), sets up winutils and the producer packages, starts Kafka and Elasticsearch in Docker, and compiles the Scala project. The first run downloads the Docker images and the Scala/Spark libraries, so it takes a while.
 
 3. **Close the terminal and open a new one** so the new environment variables apply.
 4. Check everything:
@@ -43,7 +46,7 @@ Python packages are pinned in `requirements.txt`.
    .venv\Scripts\python scripts\check_env.py --spark
    ```
 
-   Every line should say `[ OK ]` (Kibana shows `[WARN]` if it is not running, which is fine). The first `--spark` run downloads the Kafka connector, so it takes a minute.
+   Every line should say `[ OK ]` (Kibana shows `[WARN]` if it is not running, which is fine). `--spark` then builds the Scala project and runs the Spark check job (`nts.EnvCheck`), which reads Kafka through the Spark connector and writes test documents to Elasticsearch. It should end with `Spark side: all good!`.
 
 The Kafka topics `news-articles` and `social-posts` are created automatically when the servers start.
 
@@ -78,24 +81,51 @@ Run these in the project folder:
 
 Kafka messages are temporary by design: the producers also save raw data to files, so nothing important lives only in Kafka.
 
-## In Spark code
+## Spark code (Scala)
 
-```python
-from spark_config import get_spark, write_batch_to_es, INDEX_STORY_WINDOWS
+The Scala code lives in `src/main/scala/nts/`:
 
-spark = get_spark("my-job")
-query = (windowed_df.writeStream
-         .outputMode("update")
-         .foreachBatch(lambda df, _: write_batch_to_es(df, INDEX_STORY_WINDOWS, id_col="window_id"))
-         .option("checkpointLocation", "checkpoints/story-windows")
-         .start())
+| File | What it is |
+|---|---|
+| `Config.scala` | Shared settings: Kafka address, topic names, Elasticsearch URL and index names, and `Config.spark("job-name")` to create the SparkSession |
+| `EsWriter.scala` | `EsWriter.write(df, index, idCol)` writes a DataFrame to Elasticsearch (use it inside `foreachBatch`) |
+| `EnvCheck.scala` | The environment check job |
+
+A new job is an `object` with a `main` method in the same folder, for example:
+
+```scala
+package nts
+
+object StoryWindows {
+  def main(args: Array[String]): Unit = {
+    val spark = Config.spark("story-windows")
+    // ... read from Kafka, aggregate ...
+    windowed.writeStream
+      .outputMode("update")
+      .foreachBatch { (batch: org.apache.spark.sql.DataFrame, _: Long) =>
+        EsWriter.write(batch, Config.IndexStoryWindows, idCol = Some("window_id"))
+      }
+      .option("checkpointLocation", "checkpoints/story-windows")
+      .start()
+      .awaitTermination()
+  }
+}
 ```
 
-Spark writes to Elasticsearch with the Python client inside `foreachBatch`, not with the Elasticsearch Spark connector, so there are no connector version problems. Index names live in `spark_config.py`.
+Run it with:
+
+```cmd
+scripts\run_spark.bat nts.StoryWindows
+```
+
+This compiles the project with sbt and starts the job with `spark-submit`, adding the Kafka connector. Spark writes to Elasticsearch through its Bulk API with Java's built-in HTTP client, not the Elasticsearch Spark connector, so there are no connector version problems.
+
+In VS Code, install the **Metals** extension for Scala support (it reads `build.sbt`). IntelliJ IDEA with the Scala plugin also works: open the folder and import the sbt project.
 
 ## If something fails
 
-- **You have another Spark installed (`SPARK_HOME`)**: that's fine. `spark_config.get_spark()` always uses the project's pip `pyspark`, and `check_env.py` only shows a warning.
+- **`SPARK_HOME` is not Spark 4.2.0**: run the setup again; it installs Spark 4.2.0 to `C:\spark` and points `SPARK_HOME` at it.
+- **`sbt` is not recognized**: open a new terminal (or restart VS Code) after the setup.
 
 - **`docker compose` says a port is already in use**: something else is running on 9092, 9200 or 5601, usually a Kafka or Elasticsearch you installed yourself. Stop it (Ctrl+C in its window) and run `scripts\start_servers.bat` again.
 - **Elasticsearch keeps restarting**: give Docker Desktop more memory (Settings → Resources) and check `docker compose logs elasticsearch`.

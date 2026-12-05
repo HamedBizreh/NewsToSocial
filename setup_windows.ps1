@@ -6,10 +6,11 @@
 
   This script installs what runs on your own machine:
     Java 25/21/17       - uses the newest one you have (installs Temurin 21 only if none)
-    Python 3.13         - project virtual environment in .venv
-    Spark 4.2.0         - via pip (pyspark), Kafka connector downloaded automatically
+    Spark 4.2.0         - uses your SPARK_HOME if it is 4.2.0, otherwise installs it to C:\spark
+    sbt                 - Scala build tool (Scala 2.13 and Spark libraries come from build.sbt)
     Hadoop winutils     - needed by Spark on Windows
-  and then starts the servers with Docker.
+    Python 3.13         - only for the producers (RSS / Bluesky -> Kafka), in .venv
+  and then starts the servers with Docker and builds the Scala project.
 
   Requirement: Docker Desktop installed and running.
 
@@ -19,12 +20,14 @@
   Safe to run again: steps already done are skipped.
 #>
 param(
-    [string]$HadoopHome = "C:\hadoop"
+    [string]$HadoopHome = "C:\hadoop",
+    [string]$SparkRoot  = "C:\spark"
 )
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference    = "SilentlyContinue"   # makes downloads much faster in Windows PowerShell
 $ProjectDir            = $PSScriptRoot
+$SparkVersion          = "4.2.0"
 
 function Step($msg) { Write-Host "`n=== $msg ===" -ForegroundColor Cyan }
 function Done($msg) { Write-Host "  $msg" -ForegroundColor Green }
@@ -147,8 +150,49 @@ Set-UserEnv "HADOOP_HOME" $HadoopHome
 Add-UserPath $hbin
 Done "winutils ready"
 
+# ---------------------------------------------------------------- Spark 4.2.0 (for spark-submit)
+Step "Spark $SparkVersion"
+function Test-SparkHome($dir) {
+    if (-not $dir) { return $false }
+    $release = Join-Path $dir "RELEASE"
+    return (Test-Path $release) -and ((Get-Content $release -Raw) -match "Spark $([regex]::Escape($SparkVersion)) ")
+}
+$sparkHome = $null
+foreach ($c in @([Environment]::GetEnvironmentVariable("SPARK_HOME", "User"),
+                 [Environment]::GetEnvironmentVariable("SPARK_HOME", "Machine"),
+                 (Join-Path $SparkRoot "spark-$SparkVersion-bin-hadoop3"))) {
+    if (Test-SparkHome $c) { $sparkHome = $c; break }
+}
+if (-not $sparkHome) {
+    $name = "spark-$SparkVersion-bin-hadoop3"
+    $tgz  = Join-Path $env:TEMP "$name.tgz"
+    $ok = $false
+    foreach ($u in @("https://archive.apache.org/dist/spark/spark-$SparkVersion/$name.tgz",
+                     "https://downloads.apache.org/spark/spark-$SparkVersion/$name.tgz")) {
+        try { Info "Downloading $u (about 500 MB)"; Invoke-WebRequest $u -OutFile $tgz -UseBasicParsing; $ok = $true; break } catch { Info "  failed, trying next mirror" }
+    }
+    if (-not $ok) { throw "Could not download Spark $SparkVersion." }
+    New-Item -ItemType Directory -Force -Path $SparkRoot | Out-Null
+    tar -xzf $tgz -C $SparkRoot
+    Remove-Item $tgz
+    $sparkHome = Join-Path $SparkRoot $name
+}
+Set-UserEnv "SPARK_HOME" $sparkHome
+Done "Spark $SparkVersion at $sparkHome"
+
+# ---------------------------------------------------------------- sbt
+Step "sbt (Scala build tool)"
+if (-not (Get-Command sbt -ErrorAction SilentlyContinue)) {
+    Info "Installing sbt..."
+    Winget-Install "sbt.sbt"
+    if (-not (Get-Command sbt -ErrorAction SilentlyContinue)) {
+        throw "sbt installed but not found yet. Open a new PowerShell window and run this script again."
+    }
+}
+Done "sbt ready (version pinned in project\build.properties)"
+
 # ---------------------------------------------------------------- Python environment
-Step "Python virtual environment"
+Step "Python virtual environment (producers)"
 Push-Location $ProjectDir
 if (Test-Path ".venv\Scripts\python.exe") {
     $venvVer = Run-Native { & .\.venv\Scripts\python.exe -c "import sys; print(f'{sys.version_info[0]}.{sys.version_info[1]}')" }
@@ -173,12 +217,24 @@ if ($LASTEXITCODE -ne 0) { Pop-Location; throw "docker compose failed - see the 
 Pop-Location
 Done "Servers started"
 
+# ---------------------------------------------------------------- Build the Scala project
+Step "Building the Scala project (first time downloads Scala and Spark libraries)"
+Push-Location $ProjectDir
+Run-Native { sbt -batch compile }
+$sbtCode = $LASTEXITCODE
+Pop-Location
+if ($sbtCode -ne 0) { throw "sbt build failed - see the messages above." }
+Done "Scala project compiles"
+
 # ---------------------------------------------------------------- Finish
 Step "Setup finished"
 Write-Host @"
 
 Open a NEW terminal (so the new environment variables apply), then check everything:
     .venv\Scripts\python scripts\check_env.py --spark
+
+Run a Spark job:
+    scripts\run_spark.bat nts.EnvCheck
 
 Daily use:
     scripts\start_servers.bat          start Kafka + Elasticsearch

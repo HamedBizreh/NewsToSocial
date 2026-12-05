@@ -6,3 +6,11 @@ checkpoints/
 metastore_db/
 derby.log
 data/raw/
+# Scala / sbt
+target/
+project/target/
+project/project/
+.bsp/
+.metals/
+.bloop/
+.idea/
