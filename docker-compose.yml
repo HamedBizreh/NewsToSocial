@@ -1,6 +1,6 @@
 # News-to-Social Spread Tracker - servers
 #
-#   Start Kafka + Elasticsearch:            docker compose up -d
+#   Start Kafka + Elasticsearch:            docker compose up -d   (also creates the topics and indices)
 #   Start them with Kibana as well:         docker compose --profile kibana up -d
 #   Stop (data is kept):                    docker compose stop
 #   Remove containers (ES data is kept):    docker compose down
@@ -77,6 +77,32 @@ services:
       timeout: 10s
       retries: 18
       start_period: 30s
+
+  # Creates the project indices (with the mappings in elasticsearch/mappings) once Elasticsearch is ready, then exits.
+  # Existing indices are left alone. To recreate one, delete it first (scripts\reset_indices.bat).
+  es-init:
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.5.6
+    container_name: nts-es-init
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    volumes:
+      - ./elasticsearch/mappings:/mappings:ro
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        for f in /mappings/*.json; do
+          name=$$(basename "$$f" .json)
+          code=$$(curl -s -o /dev/null -w '%{http_code}' "http://elasticsearch:9200/$$name")
+          if [ "$$code" = "404" ]; then
+            curl -s -X PUT "http://elasticsearch:9200/$$name" -H 'Content-Type: application/json' --data-binary "@$$f"
+            echo
+            echo "created index $$name"
+          else
+            echo "index $$name already exists"
+          fi
+        done
+    restart: "no"
 
   kibana:
     image: docker.elastic.co/kibana/kibana:9.5.6

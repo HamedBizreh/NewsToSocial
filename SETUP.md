@@ -48,7 +48,13 @@ Python packages for the producers are pinned in `requirements.txt`.
 
    Every line should say `[ OK ]` (Kibana shows `[WARN]` if it is not running, which is fine). `--spark` then builds the Scala project and runs the Spark check job (`nts.EnvCheck`), which reads Kafka through the Spark connector and writes test documents to Elasticsearch. It should end with `Spark side: all good!`.
 
-The Kafka topics `news-articles` and `social-posts` are created automatically when the servers start.
+Every time the servers start, two helpers run automatically:
+- **Kafka topics** `news-articles` and `social-posts` are created (`kafka-init` in `docker-compose.yml`).
+- **Elasticsearch indices** `articles`, `posts`, `story-windows` and `alerts` are created with the field mappings in `elasticsearch/mappings/` (`es-init`).
+
+Both skip anything that already exists, so nobody creates topics or indices by hand, and everyone has the same names and field types.
+
+To change an index's fields, edit its file in `elasticsearch/mappings/`, commit it, and run `scripts\reset_indices.bat`. It deletes the four indices (and their data) and recreates them from the files.
 
 ## Every day
 
@@ -78,6 +84,7 @@ Run these in the project folder:
 | `docker compose logs -f kafka` | Live Kafka logs (also `elasticsearch`, `kibana`) |
 | `docker compose down` | Removes the containers; Elasticsearch data is kept, Kafka messages are cleared |
 | `docker compose down -v` | Wipes everything, including Elasticsearch data, for a fresh start |
+| `scripts\reset_indices.bat` | Deletes and recreates the four indices from `elasticsearch/mappings/` |
 
 Kafka messages are temporary by design: the producers also save raw data to files, so nothing important lives only in Kafka.
 

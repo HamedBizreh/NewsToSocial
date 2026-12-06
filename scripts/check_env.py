@@ -98,6 +98,9 @@ try:
     import requests
     ver = requests.get(ES_URL, timeout=5).json()["version"]["number"]
     report(OK if ver == ELASTIC_VERSION else WARN, f"Elasticsearch {ver} reachable at {ES_URL} (team version: {ELASTIC_VERSION})")
+    for idx in ("articles", "posts", "story-windows", "alerts"):
+        exists = requests.head(f"{ES_URL}/{idx}", timeout=5).status_code == 200
+        report(OK if exists else BAD, f"index '{idx}'" + ("" if exists else " missing (run scripts\\start_servers.bat)"))
 except Exception as e:  # noqa: BLE001
     report(BAD, f"Elasticsearch not reachable at {ES_URL} (are the servers running? scripts\\start_servers.bat) - {e}")
 

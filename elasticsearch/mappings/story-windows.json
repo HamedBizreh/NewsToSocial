@@ -1,0 +1,14 @@
+{
+  "settings": { "number_of_shards": 1, "number_of_replicas": 0 },
+  "mappings": {
+    "properties": {
+      "window_id":      { "type": "keyword" },
+      "story_id":       { "type": "keyword" },
+      "story_title":    { "type": "text", "fields": { "raw": { "type": "keyword", "ignore_above": 512 } } },
+      "window_start":   { "type": "date" },
+      "window_end":     { "type": "date" },
+      "shares":         { "type": "long" },
+      "distinct_users": { "type": "long" }
+    }
+  }
+}

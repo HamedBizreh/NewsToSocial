@@ -1,0 +1,15 @@
+{
+  "settings": { "number_of_shards": 1, "number_of_replicas": 0 },
+  "mappings": {
+    "properties": {
+      "post_id":    { "type": "keyword" },
+      "author_id":  { "type": "keyword" },
+      "text":       { "type": "text", "analyzer": "english" },
+      "urls":       { "type": "keyword" },
+      "outlet":     { "type": "keyword" },
+      "story_id":   { "type": "keyword" },
+      "lang":       { "type": "keyword" },
+      "created_at": { "type": "date" }
+    }
+  }
+}

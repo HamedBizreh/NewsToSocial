@@ -1,0 +1,15 @@
+{
+  "settings": { "number_of_shards": 1, "number_of_replicas": 0 },
+  "mappings": {
+    "properties": {
+      "article_id":   { "type": "keyword" },
+      "story_id":     { "type": "keyword" },
+      "url":          { "type": "keyword" },
+      "outlet":       { "type": "keyword" },
+      "title":        { "type": "text", "analyzer": "english", "fields": { "raw": { "type": "keyword", "ignore_above": 512 } } },
+      "summary":      { "type": "text", "analyzer": "english" },
+      "published_at": { "type": "date" },
+      "ingested_at":  { "type": "date" }
+    }
+  }
+}
