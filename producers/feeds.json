@@ -1,0 +1,43 @@
+{
+  "bbc": [
+    "https://feeds.bbci.co.uk/news/rss.xml",
+    "https://feeds.bbci.co.uk/news/world/rss.xml",
+    "https://feeds.bbci.co.uk/news/technology/rss.xml",
+    "https://feeds.bbci.co.uk/news/business/rss.xml"
+  ],
+  "skynews": [
+    "https://feeds.skynews.com/feeds/rss/home.xml",
+    "https://feeds.skynews.com/feeds/rss/world.xml",
+    "https://feeds.skynews.com/feeds/rss/uk.xml",
+    "https://feeds.skynews.com/feeds/rss/us.xml"
+  ],
+  "aljazeera": [
+    "https://www.aljazeera.com/xml/rss/all.xml"
+  ],
+  "nytimes": [
+    "https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml",
+    "https://rss.nytimes.com/services/xml/rss/nyt/World.xml",
+    "https://rss.nytimes.com/services/xml/rss/nyt/Technology.xml",
+    "https://rss.nytimes.com/services/xml/rss/nyt/Business.xml"
+  ],
+  "npr": [
+    "https://feeds.npr.org/1001/rss.xml"
+  ],
+  "washingtonpost": [
+    "http://feeds.washingtonpost.com/rss/world"
+  ],
+  "propublica": [
+    "https://www.propublica.org/feeds/propublica/main"
+  ],
+  "economist": [
+    "https://www.economist.com/the-world-this-week/rss.xml"
+  ],
+  "cbsnews": [
+    "https://www.cbsnews.com/latest/rss/main",
+    "https://www.cbsnews.com/latest/rss/world",
+    "https://www.cbsnews.com/latest/rss/us"
+  ],
+  "nbcnews": [
+    "https://feeds.nbcnews.com/nbcnews/public/news"
+  ]
+}
