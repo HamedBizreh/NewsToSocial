@@ -30,10 +30,39 @@ object StoryClustering {
     val spark = articles.sparkSession
     import spark.implicits._
 
+    validateParameters(maxJaccardDistance, numHashTables)
+    val shingled = prepareShingles(articles)
+    val ids = articles.select("article_id")
+    val output = articles.drop("story_id")
+    if (shingled.isEmpty) {
+      return output.withColumn("story_id", col("article_id"))
+    }
+
+    val matches = matchingPairs(shingled, maxJaccardDistance, numHashTables)
+
+    // Ordered IDs give the graph a repeatable one-to-one mapping to article IDs.
+    val vertices = ids.orderBy("article_id").as[String].rdd.zipWithIndex().map {
+      case (articleId, vertexId) => (vertexId, articleId)
+    }
+    val vertexIds = vertices.toDF("vertex_id", "article_id")
+    val edges = matches
+      .join(vertexIds.toDF("left_vertex", "left_id"), Seq("left_id"))
+      .join(vertexIds.toDF("right_vertex", "right_id"), Seq("right_id"))
+      .select("left_vertex", "right_vertex").as[(Long, Long)].rdd
+      .map { case (left, right) => Edge(left, right, ()) }
+
+    val membership = Graph(vertices, edges).connectedComponents().vertices
+      .toDF("vertex_id", "component_id")
+      .join(vertexIds, Seq("vertex_id"))
+      .select("article_id", "component_id")
+    val stories = membership.groupBy("component_id").agg(min("article_id").as("story_id"))
+    val assignments = membership.join(stories, Seq("component_id")).select("article_id", "story_id")
+
+    output.join(assignments, Seq("article_id"))
+  }
+
+  private[nts] def prepareShingles(articles: DataFrame): DataFrame = {
     require(!articles.isStreaming, "Story clustering requires a batch DataFrame")
-    require(maxJaccardDistance >= 0.0 && maxJaccardDistance <= 1.0,
-      "maxJaccardDistance must be in [0, 1]")
-    require(numHashTables > 0, "numHashTables must be positive")
     require(articles.schema.exists(f => f.name == "article_id" && f.dataType == StringType),
       "article_id must be a string column")
     require(articles.schema.exists {
@@ -50,17 +79,20 @@ object StoryClustering {
       .filter(col("article_id").isNull || length(trim(col("article_id"))) === 0 || col("count") > 1)
     require(invalidIds.isEmpty, "article_id values must be non-blank and unique")
 
-    val shingled = articles.select(
+    articles.select(
       col("article_id"),
       array_distinct(filter(col("shingles"), shingle =>
         shingle.isNotNull && length(trim(shingle)) > 0)).as("shingles")
     ).filter(size(col("shingles")) > 0)
+  }
 
-    val output = articles.drop("story_id")
-    if (shingled.isEmpty) {
-      return output.withColumn("story_id", col("article_id"))
-    }
-
+  /** Returns direct LSH matches from validated, nonempty shingle sets. */
+  private[nts] def matchingPairs(
+      shingled: DataFrame,
+      maxJaccardDistance: Double,
+      numHashTables: Int
+  ): DataFrame = {
+    validateParameters(maxJaccardDistance, numHashTables)
     val features = new HashingTF()
       .setInputCol("shingles")
       .setOutputCol("features")
@@ -84,30 +116,16 @@ object StoryClustering {
       .distinct()
     val leftShingles = shingled.select(col("article_id").as("left_id"), col("shingles").as("left_shingles"))
     val rightShingles = shingled.select(col("article_id").as("right_id"), col("shingles").as("right_shingles"))
-    val matches = pairs.join(leftShingles, Seq("left_id")).join(rightShingles, Seq("right_id"))
+    pairs.join(leftShingles, Seq("left_id")).join(rightShingles, Seq("right_id"))
       .withColumn("intersection", size(array_intersect(col("left_shingles"), col("right_shingles"))))
       .withColumn("union", size(array_union(col("left_shingles"), col("right_shingles"))))
       .where((col("union") - col("intersection")) / col("union") <= lit(maxJaccardDistance))
       .select("left_id", "right_id")
+  }
 
-    // Ordered IDs give the graph a repeatable one-to-one mapping to article IDs.
-    val vertices = ids.orderBy("article_id").as[String].rdd.zipWithIndex().map {
-      case (articleId, vertexId) => (vertexId, articleId)
-    }
-    val vertexIds = vertices.toDF("vertex_id", "article_id")
-    val edges = matches
-      .join(vertexIds.toDF("left_vertex", "left_id"), Seq("left_id"))
-      .join(vertexIds.toDF("right_vertex", "right_id"), Seq("right_id"))
-      .select("left_vertex", "right_vertex").as[(Long, Long)].rdd
-      .map { case (left, right) => Edge(left, right, ()) }
-
-    val membership = Graph(vertices, edges).connectedComponents().vertices
-      .toDF("vertex_id", "component_id")
-      .join(vertexIds, Seq("vertex_id"))
-      .select("article_id", "component_id")
-    val stories = membership.groupBy("component_id").agg(min("article_id").as("story_id"))
-    val assignments = membership.join(stories, Seq("component_id")).select("article_id", "story_id")
-
-    output.join(assignments, Seq("article_id"))
+  private def validateParameters(maxJaccardDistance: Double, numHashTables: Int): Unit = {
+    require(maxJaccardDistance >= 0.0 && maxJaccardDistance <= 1.0,
+      "maxJaccardDistance must be in [0, 1]")
+    require(numHashTables > 0, "numHashTables must be positive")
   }
 }
