@@ -2,7 +2,7 @@ package nts
 
 import org.apache.spark.ml.feature.{NGram, StopWordsRemover}
 import org.apache.spark.sql.DataFrame
-import org.apache.spark.sql.functions.{col, concat_ws, explode, expr, from_json, lit, lower, regexp_extract_all}
+import org.apache.spark.sql.functions.{coalesce, col, concat_ws, explode, expr, from_json, lit, lower, regexp_extract_all}
 import org.apache.spark.sql.types.StructType
 
 object KafkaReader {
@@ -21,6 +21,31 @@ object KafkaReader {
     posts.withColumn("url", explode(col("urls")))
       .withColumn("host", lower(expr("try_parse_url(url, 'HOST')")))
       .filter(matchesOutlet)
+  }
+
+  /** Producers normalize both URL fields using the rules in docs/message-schemas.md.
+    * Match shares from publication through 24 hours later. Watermarks permit
+    * 15 minutes of event-time lateness; both bounds allow Spark to evict state.
+    */
+  def joinPostsToArticles(articles: DataFrame, postLinks: DataFrame): DataFrame = {
+    val a = articles
+      .withColumn("article_time", coalesce(col("published_at"), col("ingested_at")))
+      .withWatermark("article_time", "15 minutes")
+      .alias("a")
+    val p = postLinks.withWatermark("created_at", "15 minutes").alias("p")
+
+    p.join(a, expr("""
+      p.url = a.url AND
+      p.created_at >= a.article_time AND
+      p.created_at <= a.article_time + INTERVAL 24 HOURS
+    """), "inner")
+      .select(
+        col("p.post_id"), col("p.author_id"), col("p.text"), col("p.lang"),
+        col("p.created_at"), col("p.ingested_at").as("post_ingested_at"),
+        col("a.article_id"), col("a.url"), col("a.outlet"), col("a.title"),
+        col("a.summary"), col("a.published_at"), col("a.article_time"),
+        col("a.ingested_at").as("article_ingested_at"), col("a.shingles")
+      )
   }
 
   def main(args: Array[String]): Unit = {
@@ -52,8 +77,12 @@ object KafkaReader {
         .setN(2)
         .setInputCol("filtered_tokens")
         .setOutputCol("shingles")
-      wordShingles.transform(cleanedArticles).writeStream.format("console").start()
-      postLinks.writeStream.format("console").start()
+      val shingledArticles = wordShingles.transform(cleanedArticles)
+      joinPostsToArticles(shingledArticles, postLinks).writeStream
+        .format("console")
+        .outputMode("append")
+        .option("checkpointLocation", "checkpoints/post-article-join")
+        .start()
       spark.streams.awaitAnyTermination()
     } finally {
       spark.stop()
