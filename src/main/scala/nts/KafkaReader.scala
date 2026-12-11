@@ -101,10 +101,16 @@ object KafkaReader {
       val articles = normalizeArticles(readTopic(Config.TopicArticles, Schemas.Article))
       val posts = readTopic(Config.TopicPosts, Schemas.Post)
       val postLinks = trackedPostLinks(posts)
-      joinPostsToArticles(articles, postLinks).writeStream
+      val matchedShares = joinPostsToArticles(articles, postLinks)
+      val (output, checkpoint) = args.headOption.map { mappingPath =>
+        val clusteredArticles = spark.read.parquet(mappingPath)
+        val storyPosts = StoryWindows.attachStoryIds(matchedShares, clusteredArticles)
+        (StoryWindows.countShares(storyPosts, hasPostWatermark = true), Config.StreamCheckpoint + "-story-windows")
+      }.getOrElse((matchedShares, Config.StreamCheckpoint))
+      output.writeStream
         .format("console")
         .outputMode("append")
-        .option("checkpointLocation", Config.StreamCheckpoint)
+        .option("checkpointLocation", checkpoint)
         .start()
       spark.streams.awaitAnyTermination()
     } finally {

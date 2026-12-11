@@ -1,0 +1,34 @@
+package nts
+
+import org.apache.spark.sql.DataFrame
+import org.apache.spark.sql.functions._
+
+object StoryWindows {
+  def attachStoryIds(shares: DataFrame, clusteredArticles: DataFrame): DataFrame = {
+    val assignments = clusteredArticles.select("article_id", "story_id")
+    shares.join(assignments, Seq("article_id"), "inner")
+  }
+
+  def countShares(storyPosts: DataFrame, hasPostWatermark: Boolean = false): DataFrame = {
+    // The Kafka join carries its created_at watermark through the static story lookup.
+    val timedPosts = if (hasPostWatermark) storyPosts else storyPosts.withWatermark("created_at", "15 minutes")
+    timedPosts
+      .filter(
+        col("story_id").isNotNull &&
+          length(trim(col("story_id"))) > 0 &&
+          col("created_at").isNotNull
+      )
+      .dropDuplicatesWithinWatermark("post_id", "story_id")
+      .groupBy(
+        col("story_id"),
+        window(col("created_at"), "10 minutes", "5 minutes")
+      )
+      .agg(count(lit(1)).as("shares"))
+      .select(
+        col("story_id"),
+        col("window.start").as("window_start"),
+        col("window.end").as("window_end"),
+        col("shares")
+      )
+  }
+}
