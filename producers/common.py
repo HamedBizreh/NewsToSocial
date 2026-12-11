@@ -1,9 +1,10 @@
 import hashlib
 import json
 import logging
+import re
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from confluent_kafka import Producer
 
@@ -18,13 +19,40 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 
 
 def normalize_url(url):
-    parts = urlsplit(url.strip())
-    host = parts.netloc.lower()
-    for prefix in ("www.", "m.", "amp."):
-        if host.startswith(prefix):
-            host = host[len(prefix):]
-    path = parts.path.rstrip("/") or "/"
-    return urlunsplit(("https", host, path, "", ""))
+    """Return the shared HTTP URL identity, or None for an invalid link.
+
+    Only known tracking parameters are removed; resource query parameters survive.
+    Existing stored article IDs are never rewritten by this function.
+    """
+    if not isinstance(url, str):
+        return None
+    url = url.strip()
+    if not url or any(c.isspace() or ord(c) < 32 for c in url) or re.search(r"%(?![0-9a-fA-F]{2})", url):
+        return None
+    try:
+        parts = urlsplit(url)
+        scheme = parts.scheme.lower()
+        if scheme not in ("http", "https") or not parts.hostname or parts.username is not None or parts.password is not None:
+            return None
+        host = parts.hostname.lower().encode("idna").decode("ascii").rstrip(".")
+        port = parts.port  # validates malformed/out-of-range ports
+        if not host or any(c in host for c in "\\/%"):
+            return None
+        while host.startswith(("www.", "m.", "amp.")):
+            host = host.split(".", 1)[1]
+        if host == "bbc.co.uk":
+            host = "bbc.com"
+        if ":" in host:
+            host = f"[{host}]"
+        if port is not None and port != 443 and not (scheme == "http" and port == 80):
+            host += f":{port}"
+        parameters = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True, errors="strict")
+                      if not k.lower().startswith(("utm_", "at_"))
+                      and k.lower() not in {"fbclid", "gclid", "dclid", "msclkid", "mc_cid", "mc_eid"}]
+        path = parts.path.rstrip("/") or "/"
+        return urlunsplit(("https", host, path, urlencode(sorted(parameters)), ""))
+    except (ValueError, UnicodeError):
+        return None
 
 
 def url_id(url):
