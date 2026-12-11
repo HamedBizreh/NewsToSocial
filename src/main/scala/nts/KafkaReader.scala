@@ -1,7 +1,7 @@
 package nts
 
 import org.apache.spark.ml.feature.{NGram, StopWordsRemover}
-import org.apache.spark.sql.functions.{col, concat_ws, from_json, lit, lower, regexp_extract_all}
+import org.apache.spark.sql.functions.{col, concat_ws, from_json, lit, lower, regexp_extract_all, size}
 import org.apache.spark.sql.types.StructType
 
 object KafkaReader {
@@ -33,7 +33,7 @@ object KafkaReader {
         .setN(2)
         .setInputCol("filtered_tokens")
         .setOutputCol("shingles")
-      wordShingles.transform(cleanedArticles).writeStream.format("console").start()
+      wordShingles.transform(cleanedArticles).filter(size(col("shingles")) >= 3).writeStream.format("console").start()
       posts.writeStream.format("console").start()
       spark.streams.awaitAnyTermination()
     } finally {
