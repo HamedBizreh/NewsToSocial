@@ -110,8 +110,7 @@ object KafkaReader {
             // The stream-stream join requires append mode: write finalized windows.
             .outputMode("append")
             .foreachBatch { (batch: DataFrame, _: Long) =>
-              EsWriter.write(StoryWindows.withWindowId(batch), Config.IndexStoryWindows,
-                idCol = Some("window_id"))
+              SpikeAlerts.writeFinalizedWindows(batch)
             }
             // The HLL aggregate adds state; use a new checkpoint for the new state layout.
             .option("checkpointLocation", Config.StreamCheckpoint + "-story-windows-es-distinct-users")
