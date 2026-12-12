@@ -63,6 +63,8 @@ def poll_once(feeds, producer, raw, seen):
                 if not entry.get("link"):
                     continue
                 url = normalize_url(entry.link)
+                if not url:
+                    continue
                 article_id = url_id(url)
                 if article_id in seen:
                     continue

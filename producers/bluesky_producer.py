@@ -21,31 +21,52 @@ log = logging.getLogger("bluesky")
 
 
 def read_commit(event):
+    if not isinstance(event, dict):
+        return None
     if "payload" in event:
         p = event["payload"]
-        if not p.get("$type", "").endswith("#commit"):
+        if not isinstance(p, dict):
+            return None
+        if not isinstance(p.get("$type", ""), str) or not p.get("$type", "").endswith("#commit"):
             return None
         return p.get("did"), p.get("operation"), p.get("collection"), p.get("rkey"), p.get("record"), p.get("time")
     if event.get("kind") == "commit":
         c = event.get("commit", {})
+        if not isinstance(c, dict):
+            return None
         return event.get("did"), c.get("operation"), c.get("collection"), c.get("rkey"), c.get("record"), None
     return None
 
 
 def extract_urls(record):
     urls = set()
-    for facet in record.get("facets") or []:
-        for feature in facet.get("features") or []:
-            if feature.get("$type") == "app.bsky.richtext.facet#link" and feature.get("uri"):
+    if not isinstance(record, dict):
+        return []
+    facets = record.get("facets")
+    for facet in facets if isinstance(facets, list) else []:
+        if not isinstance(facet, dict):
+            continue
+        features = facet.get("features")
+        for feature in features if isinstance(features, list) else []:
+            if not isinstance(feature, dict):
+                continue
+            if feature.get("$type") == "app.bsky.richtext.facet#link" and isinstance(feature.get("uri"), str):
                 urls.add(feature["uri"])
 
     embed = record.get("embed") or {}
+    if not isinstance(embed, dict):
+        embed = {}
     for e in (embed, embed.get("media") or {}):
-        uri = (e.get("external") or {}).get("uri")
-        if uri:
+        if not isinstance(e, dict):
+            continue
+        external = e.get("external")
+        if not isinstance(external, dict):
+            continue
+        uri = external.get("uri")
+        if isinstance(uri, str):
             urls.add(uri)
 
-    return sorted({normalize_url(u) for u in urls if u.startswith("http")})
+    return sorted({normalized for u in urls if (normalized := normalize_url(u))})
 
 
 def parse_time(value):
@@ -60,17 +81,21 @@ def to_post(event):
     if not commit:
         return None
     did, operation, collection, rkey, record, event_time = commit
-    if operation != "create" or collection != "app.bsky.feed.post" or not record:
+    if (operation != "create" or collection != "app.bsky.feed.post" or not isinstance(record, dict)
+            or not isinstance(did, str) or not did.strip() or not isinstance(rkey, str) or not rkey.strip()):
         return None
 
     langs = record.get("langs") or []
+    created_at = parse_time(record.get("createdAt")) or parse_time(event_time)
+    if created_at is None:
+        return None
     return {
         "post_id": f"at://{did}/app.bsky.feed.post/{rkey}",
         "author_id": did,
         "text": record.get("text", ""),
         "urls": extract_urls(record),
-        "lang": langs[0] if langs else None,
-        "created_at": parse_time(record.get("createdAt")) or parse_time(event_time) or now_iso(),
+        "lang": langs[0] if isinstance(langs, list) and langs and isinstance(langs[0], str) else None,
+        "created_at": created_at,
         "ingested_at": now_iso(),
     }
 
@@ -85,7 +110,11 @@ async def stream(url, producer, raw, links_only, stats):
     async with websockets.connect(url, ping_interval=20, max_size=2 ** 22) as ws:
         log.info("Connected to %s", url.split("?")[0])
         async for message in ws:
-            post = to_post(json.loads(message))
+            try:
+                post = to_post(json.loads(message))
+            except (ValueError, TypeError):
+                log.warning("Skipping malformed Jetstream message")
+                continue
             if post is None:
                 continue
             stats["received"] += 1
