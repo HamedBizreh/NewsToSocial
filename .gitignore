@@ -5,8 +5,7 @@ spark-warehouse/
 checkpoints/
 metastore_db/
 derby.log
-data/raw/
-data/state/
+data/
 # Scala / sbt
 target/
 project/target/

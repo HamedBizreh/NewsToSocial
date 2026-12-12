@@ -36,13 +36,19 @@ object StoryClusteringCheck {
       assert(StoryClustering.assign(input.limit(0)).isEmpty)
 
       val duplicate = input.union(input.filter($"article_id" === "a"))
-      val rejected = try {
-        StoryClustering.assign(duplicate)
-        false
-      } catch {
-        case e: IllegalArgumentException => e.getMessage.contains("article_id")
-      }
-      assert(rejected, "Duplicate article IDs should be rejected")
+      val deduplicated = StoryClustering.assign(duplicate)
+      assert(deduplicated.count() == input.count())
+      assert(assignments(deduplicated) == assignments(StoryClustering.assign(input)))
+
+      val raw = Seq(("x", "An Ox Launches Satellite", "Launch Coverage"),
+        ("y", "An Ox Launches Satellite", "Launch Coverage"))
+        .toDF("article_id", "title", "summary")
+      assert(KafkaReader.normalizeArticles(raw).select("shingles").collect().forall(
+        _.getSeq[String](0).forall(shingle => !shingle.contains("ox"))))
+      val broad = ArticlePreprocessing.withShingles(raw, StoryClustering.DefaultShingleSize)
+      val titled = StoryClustering.withStoryTitles(StoryClustering.assign(broad))
+      assert(titled.select("story_id", "story_title").as[(String, String)].collect().toSet ==
+        Set(("x", "An Ox Launches Satellite")))
       println("NTS-21 Spark checks passed")
     } finally {
       spark.stop()

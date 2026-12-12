@@ -1,6 +1,5 @@
 package nts
 
-import org.apache.spark.ml.feature.{NGram, StopWordsRemover}
 import org.apache.spark.sql.DataFrame
 import org.apache.spark.sql.functions._
 import org.apache.spark.sql.types.{Metadata, StructType}
@@ -19,13 +18,9 @@ object KafkaReader {
       .select("topic", "record.*").drop("_corrupt_record")
   }
 
-  def normalizeArticles(articles: DataFrame): DataFrame = {
-    val tokens = articles.withColumn("article_text", lower(concat_ws(" ", col("title"), col("summary"))))
-      .withColumn("tokens", regexp_extract_all(col("article_text"), lit("""[\p{L}\p{N}][\p{L}\p{M}\p{N}]*"""), lit(0)))
-    val cleaned = new StopWordsRemover().setInputCol("tokens").setOutputCol("filtered_tokens").transform(tokens)
-      .withColumn("filtered_tokens", filter(col("filtered_tokens"), word => length(word) >= 3))
-    new NGram().setN(2).setInputCol("filtered_tokens").setOutputCol("shingles").transform(cleaned)
-  }
+  def normalizeArticles(articles: DataFrame): DataFrame =
+    ArticlePreprocessing.withShingles(articles, 2)
+
   private val trackedDomains = Seq(
     "bbc.co.uk", "bbc.com", "news.sky.com", "skynews.com", "aljazeera.com",
     "nytimes.com", "npr.org", "washingtonpost.com", "propublica.org",
@@ -106,12 +101,18 @@ object KafkaReader {
         case Some(mappingPath) =>
           val clusteredArticles = spark.read.parquet(mappingPath)
           val storyPosts = StoryWindows.attachStoryIds(matchedShares, clusteredArticles)
-          val windows = StoryWindows.countShares(storyPosts, hasPostWatermark = true)
-          StoryWindows.withStoryTitles(windows, clusteredArticles).writeStream
+          val storyTitles = clusteredArticles.select(
+            col("story_id"),
+            if (clusteredArticles.columns.contains("story_title")) col("story_title")
+            else if (clusteredArticles.columns.contains("title")) col("title")
+            else lit(null).cast("string").as("story_title")
+          ).toDF("story_id", "story_title").groupBy("story_id")
+            .agg(min(when(length(trim(col("story_title"))) > 0, col("story_title"))).as("story_title"))
+          StoryWindows.countShares(storyPosts, hasPostWatermark = true).writeStream
             // The stream-stream join requires append mode: write finalized windows.
             .outputMode("append")
             .foreachBatch { (batch: DataFrame, _: Long) =>
-              SpikeAlerts.writeFinalizedWindows(batch)
+              SpikeAlerts.writeFinalizedWindows(batch.join(storyTitles, Seq("story_id"), "left"))
             }
             // The HLL aggregate adds state; use a new checkpoint for the new state layout.
             .option("checkpointLocation", Config.StreamCheckpoint + "-story-windows-es-distinct-users")

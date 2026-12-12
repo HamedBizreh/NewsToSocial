@@ -35,8 +35,8 @@ object SpikeAlertsCheck {
       val base = Timestamp.valueOf("2026-12-12 10:00:00").getTime
       val windows = rows.map { case (story, offset, users) =>
         val start = base + offset * 60000L
-        (story, new Timestamp(start), new Timestamp(start + 600000L), users, users)
-      }.toDF("story_id", "window_start", "window_end", "shares", "distinct_users")
+        (story, new Timestamp(start), new Timestamp(start + 600000L), users, users, s"Title for $story")
+      }.toDF("story_id", "window_start", "window_end", "shares", "distinct_users", "story_title")
       SpikeAlerts.writeFinalizedWindows(windows, windowsIndex, alertsIndex)
     }
 
@@ -66,6 +66,7 @@ object SpikeAlertsCheck {
         val hit = documents.next()
         val alert = hit.path("_source")
         val story = alert.path("story_id").asText()
+        require(alert.path("story_title").asText() == s"Title for $story", alert.toString)
         require(found.add(story), s"Duplicate alert for $story")
         val (count, previous) = expected(story)
         require(alert.path("distinct_users").asLong() == count &&
