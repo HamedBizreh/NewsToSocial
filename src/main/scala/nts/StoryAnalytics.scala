@@ -31,7 +31,7 @@ object StoryAnalytics {
       def read(index: String, schema: StructType): DataFrame = {
         val path = Files.createTempFile("nts-story-analytics-", ".ndjson")
         files += path
-        reader.export(prefix + index, schema.fieldNames.toSeq, path)
+        reader.exportIndex(prefix + index, schema.fieldNames.toSeq, path)
         spark.read.schema(schema).json(path.toUri.toString)
       }
       val results = queries(spark, read(Config.IndexArticles, articlesSchema),
@@ -116,7 +116,7 @@ object StoryAnalytics {
     private val client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build()
     private val root = baseUrl.stripSuffix("/")
 
-    def export(index: String, fields: Seq[String], destination: Path): Unit = {
+    def exportIndex(index: String, fields: Seq[String], destination: Path): Unit = {
       require(index.matches("[a-z0-9][a-z0-9_-]*"), "Expected a concrete Elasticsearch index name")
       val initial = json.createObjectNode()
       initial.put("size", pageSize)
