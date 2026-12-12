@@ -4,16 +4,27 @@ import org.apache.spark.graphx.{Edge, Graph}
 import org.apache.spark.ml.feature.{HashingTF, MinHashLSH}
 import org.apache.spark.sql.DataFrame
 import org.apache.spark.sql.functions._
+import org.apache.spark.sql.expressions.Window
 import org.apache.spark.sql.types.{ArrayType, StringType}
 
 object StoryClustering {
 
+  private[nts] val DefaultShingleSize = 1
+  private[nts] val DefaultMaxDistance = 0.45
+  private[nts] val DefaultHashTables = 3
+
   def main(args: Array[String]): Unit = {
-    require(args.length == 2, "Usage: nts.StoryClustering <input parquet> <output parquet>")
+    val rawJson = args.length == 3 && args(0) == "--json"
+    require(args.length == 2 || rawJson,
+      "Usage: nts.StoryClustering [--json] <input path> <output parquet>")
 
     val spark = Config.spark("story-clustering")
     try {
-      assign(spark.read.parquet(args(0))).write.parquet(args(1))
+      val articles = if (rawJson) spark.read.schema(Schemas.Article).json(args(1))
+        else spark.read.parquet(args(0))
+      val shingled = if (articles.columns.contains("shingles")) articles
+        else ArticlePreprocessing.withShingles(articles, DefaultShingleSize)
+      withStoryTitles(assign(shingled)).write.parquet(args.last)
     } finally {
       spark.stop()
     }
@@ -24,16 +35,17 @@ object StoryClustering {
     */
   def assign(
       articles: DataFrame,
-      maxJaccardDistance: Double = 0.3,
-      numHashTables: Int = 5
+      maxJaccardDistance: Double = DefaultMaxDistance,
+      numHashTables: Int = DefaultHashTables
   ): DataFrame = {
     val spark = articles.sparkSession
     import spark.implicits._
 
     validateParameters(maxJaccardDistance, numHashTables)
-    val shingled = prepareShingles(articles)
-    val ids = articles.select("article_id")
-    val output = articles.drop("story_id")
+    val uniqueArticles = deduplicateArticles(articles)
+    val shingled = prepareShingles(uniqueArticles)
+    val ids = uniqueArticles.select("article_id")
+    val output = uniqueArticles.drop("story_id")
     if (shingled.isEmpty) {
       return output.withColumn("story_id", col("article_id"))
     }
@@ -59,6 +71,31 @@ object StoryClustering {
     val assignments = membership.join(stories, Seq("component_id")).select("article_id", "story_id")
 
     output.join(assignments, Seq("article_id"))
+  }
+
+  private def deduplicateArticles(articles: DataFrame): DataFrame = {
+    require(!articles.isStreaming, "Story clustering requires a batch DataFrame")
+    require(articles.schema.exists(f => f.name == "article_id" && f.dataType == StringType),
+      "article_id must be a string column")
+
+    val rowText = to_json(struct(articles.columns.sorted.map(col).toIndexedSeq: _*))
+    val latest = if (articles.columns.contains("ingested_at"))
+      Seq(col("ingested_at").desc_nulls_last, rowText.asc)
+    else Seq(rowText.asc)
+    val byArticle = Window.partitionBy("article_id").orderBy(latest: _*)
+    val rowNumber = Iterator.from(0).map(i => s"__nts_article_row_${i}")
+      .find(name => !articles.columns.contains(name)).get
+    articles.withColumn(rowNumber, row_number().over(byArticle))
+      .filter(col(rowNumber) === 1).drop(rowNumber)
+  }
+
+  private[nts] def withStoryTitles(articles: DataFrame): DataFrame = {
+    if (!articles.columns.contains("title")) return articles
+    val titles = articles.groupBy("story_id").agg(
+      min(when(length(trim(col("title"))) > 0, struct(col("article_id"), col("title"))))
+        .getField("title").as("story_title")
+    )
+    articles.drop("story_title").join(titles, Seq("story_id"), "left")
   }
 
   private[nts] def prepareShingles(articles: DataFrame): DataFrame = {

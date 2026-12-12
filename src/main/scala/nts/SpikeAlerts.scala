@@ -13,7 +13,7 @@ object SpikeAlerts {
   private[nts] final case class Candidate(story_id: String, window_start: Timestamp, window_end: Timestamp,
       current_id: String, previous_id: String)
   private[nts] final case class Alert(alert_id: String, story_id: String, window_start: Timestamp, window_end: Timestamp,
-      distinct_users: Long, previous_distinct_users: Long, ratio: Option[Double], created_at: Timestamp)
+      distinct_users: Long, previous_distinct_users: Long, ratio: Option[Double], created_at: Timestamp, story_title: Option[String])
 
   def writeFinalizedWindows(
       batch: DataFrame,
@@ -46,7 +46,7 @@ object SpikeAlerts {
           val requestBody = json.createObjectNode()
           val requested = requestBody.putArray("ids")
           ids.foreach(id => requested.add(id))
-          val request = HttpRequest.newBuilder(URI.create(s"$endpoint/$windowsIndex/_mget?_source_includes=distinct_users"))
+          val request = HttpRequest.newBuilder(URI.create(s"$endpoint/$windowsIndex/_mget?_source_includes=distinct_users,story_title"))
             .timeout(Duration.ofSeconds(30)).header("Content-Type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(requestBody))).build()
           val response = client.send(request, HttpResponse.BodyHandlers.ofString())
@@ -54,7 +54,7 @@ object SpikeAlerts {
             s"Elasticsearch window lookup failed (${response.statusCode()}): ${response.body().take(400)}")
           val docs = json.readTree(response.body()).path("docs")
           require(docs.isArray && docs.size() == ids.size, "Incomplete Elasticsearch window lookup")
-          val counts = scala.collection.mutable.Map.empty[String, Long]
+          val counts = scala.collection.mutable.Map.empty[String, (Long, Option[String])]
           val found = docs.elements()
           while (found.hasNext) {
             val doc = found.next()
@@ -62,16 +62,17 @@ object SpikeAlerts {
             val count = doc.path("_source").path("distinct_users")
             if (doc.path("found").asBoolean() && count.isIntegralNumber && count.canConvertToLong &&
                 count.asLong() >= 0L) {
-              counts += doc.path("_id").asText() -> count.asLong()
+              val title = Option(doc.path("_source").path("story_title").textValue()).filter(_.trim.nonEmpty)
+              counts += doc.path("_id").asText() -> ((count.asLong(), title))
             }
           }
           group.iterator.flatMap { c =>
             for {
               current <- counts.get(c.current_id)
               previous <- counts.get(c.previous_id)
-              if exceedsThreshold(current, previous)
-            } yield Alert(c.current_id, c.story_id, c.window_start, c.window_end, current, previous,
-              Option.when(previous > 0)(current.toDouble / previous), observedAt)
+              if exceedsThreshold(current._1, previous._1)
+            } yield Alert(c.current_id, c.story_id, c.window_start, c.window_end, current._1, previous._1,
+              Option.when(previous._1 > 0)(current._1.toDouble / previous._1), observedAt, current._2.orElse(previous._2))
           }
         }
       }
