@@ -9,8 +9,10 @@ object Config {
   val KafkaBootstrap = "localhost:9092"
   val EsUrl          = "http://localhost:9200"
 
-  val TopicArticles = "news-articles"
-  val TopicPosts    = "social-posts"
+  val TopicArticles = sys.env.getOrElse("NTS_ARTICLES_TOPIC", "news-articles")
+  val TopicPosts    = sys.env.getOrElse("NTS_POSTS_TOPIC", "social-posts")
+  // The deduplication/state-schema change cannot reuse the old join checkpoint.
+  val StreamCheckpoint = sys.env.getOrElse("NTS_CHECKPOINT_DIR", "checkpoints/post-article-join-v2")
 
   // Elasticsearch indices
   val IndexArticles     = "articles"       // full text of news articles (with story_id)
