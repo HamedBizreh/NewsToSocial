@@ -102,16 +102,27 @@ object KafkaReader {
       val posts = readTopic(Config.TopicPosts, Schemas.Post)
       val postLinks = trackedPostLinks(posts)
       val matchedShares = joinPostsToArticles(articles, postLinks)
-      val (output, checkpoint) = args.headOption.map { mappingPath =>
-        val clusteredArticles = spark.read.parquet(mappingPath)
-        val storyPosts = StoryWindows.attachStoryIds(matchedShares, clusteredArticles)
-        (StoryWindows.countShares(storyPosts, hasPostWatermark = true), Config.StreamCheckpoint + "-story-windows")
-      }.getOrElse((matchedShares, Config.StreamCheckpoint))
-      output.writeStream
-        .format("console")
-        .outputMode("append")
-        .option("checkpointLocation", checkpoint)
-        .start()
+      args.headOption match {
+        case Some(mappingPath) =>
+          val clusteredArticles = spark.read.parquet(mappingPath)
+          val storyPosts = StoryWindows.attachStoryIds(matchedShares, clusteredArticles)
+          StoryWindows.countShares(storyPosts, hasPostWatermark = true).writeStream
+            // The stream-stream join requires append mode: write finalized windows.
+            .outputMode("append")
+            .foreachBatch { (batch: DataFrame, _: Long) =>
+              EsWriter.write(StoryWindows.withWindowId(batch), Config.IndexStoryWindows,
+                idCol = Some("window_id"))
+            }
+            // Use a separate checkpoint for the Elasticsearch sink.
+            .option("checkpointLocation", Config.StreamCheckpoint + "-story-windows-es")
+            .start()
+        case None =>
+          matchedShares.writeStream
+            .format("console")
+            .outputMode("append")
+            .option("checkpointLocation", Config.StreamCheckpoint)
+            .start()
+      }
       spark.streams.awaitAnyTermination()
     } finally {
       spark.stop()

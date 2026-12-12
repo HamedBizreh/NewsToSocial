@@ -9,6 +9,17 @@ object StoryWindows {
     shares.join(assignments, Seq("article_id"), "inner")
   }
 
+  def withWindowId(windows: DataFrame): DataFrame = {
+    windows.withColumn(
+      "window_id",
+      sha2(concat_ws(":",
+        col("story_id"),
+        unix_micros(col("window_start")).cast("string"),
+        unix_micros(col("window_end")).cast("string")
+      ), 256)
+    )
+  }
+
   def countShares(storyPosts: DataFrame, hasPostWatermark: Boolean = false): DataFrame = {
     // The Kafka join carries its created_at watermark through the static story lookup.
     val timedPosts = if (hasPostWatermark) storyPosts else storyPosts.withWatermark("created_at", "15 minutes")
