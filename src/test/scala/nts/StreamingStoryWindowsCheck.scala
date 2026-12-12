@@ -20,11 +20,11 @@ object StreamingStoryWindowsCheck {
       def time(day: Int) = f"2020-01-${day}%02dT10:07:00Z"
       def article(id: String, day: Int) =
         s"""{"article_id":"$id","outlet":"bbc","url":"https://bbc.com/$id","ingested_at":"${time(day)}"}"""
-      def post(id: String, links: String, day: Int) =
-        s"""{"post_id":"$id","author_id":"user","urls":[$links],"created_at":"${time(day)}","ingested_at":"${time(day)}"}"""
+      def post(id: String, links: String, day: Int, author: String = "user") =
+        s"""{"post_id":"$id","author_id":"$author","urls":[$links],"created_at":"${time(day)}","ingested_at":"${time(day)}"}"""
       val links = """"https://bbc.com/a","https://bbc.com/b"""".trim
       Files.writeString(articlesDir.resolve("rows.json"), Seq(article("a", 1), article("b", 1), article("c", 5)).mkString("\n"))
-      Files.writeString(postsDir.resolve("rows.json"), Seq(post("p1", links, 1), post("p2", links, 1),
+      Files.writeString(postsDir.resolve("rows.json"), Seq(post("p1", links, 1), post("p2", links, 1), post("p3", links, 1, "other"),
         post("advance", "\"" + "https://bbc.com/c" + "\"", 5)).mkString("\n"))
       val articles = KafkaReader.normalizeArticles(spark.readStream.schema(Schemas.Article).json(articlesDir.toString))
       val posts = spark.readStream.schema(Schemas.Post).json(postsDir.toString)
@@ -35,8 +35,8 @@ object StreamingStoryWindowsCheck {
         .option("checkpointLocation", root.resolve("state").toString)
         .trigger(Trigger.AvailableNow()).start().awaitTermination()
       val actual = spark.table("story_test").filter(col("story_id") === "story")
-        .select(date_format(col("window_start"), "HH:mm"), col("shares")).as[(String, Long)].collect().toList.sorted
-      assert(actual == List(("10:00", 2L), ("10:05", 2L)), s"Unexpected windows: $actual")
+        .select(date_format(col("window_start"), "HH:mm"), col("shares"), col("distinct_users")).as[(String, Long, Long)].collect().toList.sorted
+      assert(actual == List(("10:00", 3L, 2L), ("10:05", 3L, 2L)), s"Unexpected windows: $actual")
       println("StreamingStoryWindowsCheck passed")
     } finally {
       spark.stop()

@@ -113,8 +113,8 @@ object KafkaReader {
               EsWriter.write(StoryWindows.withWindowId(batch), Config.IndexStoryWindows,
                 idCol = Some("window_id"))
             }
-            // Use a separate checkpoint for the Elasticsearch sink.
-            .option("checkpointLocation", Config.StreamCheckpoint + "-story-windows-es")
+            // The HLL aggregate adds state; use a new checkpoint for the new state layout.
+            .option("checkpointLocation", Config.StreamCheckpoint + "-story-windows-es-distinct-users")
             .start()
         case None =>
           matchedShares.writeStream

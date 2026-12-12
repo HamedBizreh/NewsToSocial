@@ -34,12 +34,16 @@ object StoryWindows {
         col("story_id"),
         window(col("created_at"), "10 minutes", "5 minutes")
       )
-      .agg(count(lit(1)).as("shares"))
+      .agg(
+        count(lit(1)).as("shares"),
+        approx_count_distinct(col("author_id")).as("distinct_users")
+      )
       .select(
         col("story_id"),
         col("window.start").as("window_start"),
         col("window.end").as("window_end"),
-        col("shares")
+        col("shares"),
+        col("distinct_users")
       )
   }
 }

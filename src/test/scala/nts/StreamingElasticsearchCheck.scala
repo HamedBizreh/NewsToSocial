@@ -43,11 +43,12 @@ object StreamingElasticsearchCheck {
       def time(day: Int) = f"2020-01-${day}%02dT10:07:00Z"
       def article(id: String, day: Int) =
         s"""{"article_id":"$id","outlet":"bbc","url":"https://bbc.com/$id","ingested_at":"${time(day)}"}"""
-      def post(id: String, links: String, day: Int) =
-        s"""{"post_id":"$id","author_id":"user","urls":[$links],"created_at":"${time(day)}","ingested_at":"${time(day)}"}"""
+      def post(id: String, links: String, day: Int, author: String = "user") =
+        s"""{"post_id":"$id","author_id":"$author","urls":[$links],"created_at":"${time(day)}","ingested_at":"${time(day)}"}"""
       val links = "\"https://bbc.com/a\",\"https://bbc.com/b\""
       Files.writeString(articlesDir.resolve("rows.json"), Seq(article("a", 1), article("b", 1)).mkString("\n"))
-      Files.writeString(postsDir.resolve("rows.json"), Seq(post("p1", links, 1), post("p2", links, 1)).mkString("\n"))
+      Files.writeString(postsDir.resolve("rows.json"), Seq(post("p1", links, 1), post("p2", links, 1),
+        post("p3", links, 1, "other")).mkString("\n"))
       val articles = KafkaReader.normalizeArticles(spark.readStream.schema(Schemas.Article).json(articlesDir.toString))
       val posts = spark.readStream.schema(Schemas.Post).json(postsDir.toString)
       val matched = KafkaReader.joinPostsToArticles(articles, KafkaReader.trackedPostLinks(posts))
@@ -76,7 +77,9 @@ object StreamingElasticsearchCheck {
         docs.foreach { doc =>
           val source = doc.path("_source")
           assert(source.path("story_id").asText() == "story", source.toString)
-          assert(source.path("shares").asLong() == 2, source.toString)
+          assert(source.path("shares").asLong() == 3, source.toString)
+          assert(source.path("distinct_users").isIntegralNumber && source.path("distinct_users").asLong() == 2,
+            source.toString)
           assert(doc.path("_id").asText() == source.path("window_id").asText())
         }
         val starts = docs.map(_.path("_source").path("window_start").asText().take(19)).sorted
@@ -84,7 +87,7 @@ object StreamingElasticsearchCheck {
         assert(starts == List("2020-01-01T10:00:00", "2020-01-01T10:05:00"), starts.toString)
         assert(ends == List("2020-01-01T10:10:00", "2020-01-01T10:15:00"), ends.toString)
         assert(docs.map(_.path("_id").asText()).distinct.size == 2)
-        println("Verified: foreachBatch wrote two finalized windows, each with shares=2 and its window_id as _id")
+        println("Verified: foreachBatch wrote two finalized windows, each with shares=3, distinct_users=2 and its window_id as _id")
         println("StreamingElasticsearchCheck passed")
       } finally query.stop()
     } finally {
