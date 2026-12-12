@@ -12,6 +12,19 @@ object StoryWindows {
   def withWindowId(windows: DataFrame): DataFrame =
     windows.withColumn("window_id", windowId(col("story_id"), col("window_start"), col("window_end")))
 
+  def withStoryTitles(windows: DataFrame, clusteredArticles: DataFrame): DataFrame = {
+    // Older assignment files contain only article_id and story_id.
+    if (!clusteredArticles.columns.contains("title"))
+      return windows.withColumn("story_title", col("story_id"))
+
+    val title = trim(col("title"))
+    val titles = clusteredArticles.filter(length(title) > 0)
+      .groupBy("story_id")
+      .agg(min_by(title, col("article_id")).as("story_title"))
+    windows.join(titles, Seq("story_id"), "left")
+      .withColumn("story_title", coalesce(col("story_title"), col("story_id")))
+  }
+
   private[nts] def windowId(storyId: Column, start: Column, end: Column): Column =
     sha2(concat_ws(":", storyId, unix_micros(start).cast("string"), unix_micros(end).cast("string")), 256)
 
