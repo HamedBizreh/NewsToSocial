@@ -20,8 +20,8 @@ Sent by the RSS producer, one message per article. **Kafka key:** `article_id`.
 
 ```json
 {
-  "article_id": "3f1c0e5b2d7a9c4e8b6f1a2d3c4b5a69788f7e6d",
-  "url": "https://bbc.co.uk/news/world-12345678",
+  "article_id": "23f2eb40cb2c6ee017754e49a4e3c6b8b6311ef2",
+  "url": "https://bbc.com/news/world-12345678",
   "outlet": "bbc",
   "title": "Example headline about a world event",
   "summary": "A short summary of the article from the RSS feed.",
@@ -49,7 +49,7 @@ Sent by the Bluesky producer, one message per post. **Kafka key:** `post_id`.
   "post_id": "at://did:plc:abc123xyz/app.bsky.feed.post/3lmnopqrstu2k",
   "author_id": "did:plc:abc123xyz",
   "text": "This is a big story https://bbc.co.uk/news/world-12345678",
-  "urls": ["https://bbc.co.uk/news/world-12345678"],
+  "urls": ["https://bbc.com/news/world-12345678"],
   "lang": "en",
   "created_at": "2026-12-08T14:20:12Z",
   "ingested_at": "2026-12-08T14:20:13Z"
@@ -62,12 +62,12 @@ Sent by the Bluesky producer, one message per post. **Kafka key:** `post_id`.
 
 **URL normalization** (both producers must apply it the same way, otherwise posts and articles will not match in the join):
 
-1. Lowercase the scheme and host.
-2. Use `https://` instead of `http://`.
-3. Remove a leading `www.` (also `m.` and `amp.` mobile/AMP prefixes).
-4. Remove the query string (`?...`) and the fragment (`#...`).
-5. Remove a trailing `/` from the path (but keep `/` for the root).
+1. Accept HTTP and HTTPS URLs with a host and no embedded credentials. Use HTTPS in the result.
+2. Lowercase the host, strip leading `www.`, `m.`, and `amp.` prefixes, and map `bbc.co.uk` to `bbc.com`.
+3. Drop port 443 and HTTP port 80. Preserve other explicit ports.
+4. Remove the fragment and trailing path slashes. Keep `/` for the root path.
+5. Remove tracking parameters whose names start with `utm_` or `at_`, or equal `fbclid`, `gclid`, `dclid`, `msclkid`, `mc_cid`, or `mc_eid` (case-insensitive). Preserve all other query parameters, including repeated keys and empty values. Sort by decoded key and value before encoding the query.
 
-Example: `HTTP://www.BBC.co.uk/news/world-12345678/?at_medium=RSS#comments` → `https://bbc.co.uk/news/world-12345678`
+`HTTP://www.BBC.co.uk/read/?utm_source=rss&id=42#comments` becomes `https://bbc.com/read?id=42`. An article with `id=43` keeps its own URL.
 
 **Missing values:** send `null` (or leave the field out), never an empty string for timestamps.

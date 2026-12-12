@@ -106,7 +106,8 @@ object KafkaReader {
         case Some(mappingPath) =>
           val clusteredArticles = spark.read.parquet(mappingPath)
           val storyPosts = StoryWindows.attachStoryIds(matchedShares, clusteredArticles)
-          StoryWindows.countShares(storyPosts, hasPostWatermark = true).writeStream
+          val windows = StoryWindows.countShares(storyPosts, hasPostWatermark = true)
+          StoryWindows.withStoryTitles(windows, clusteredArticles).writeStream
             // The stream-stream join requires append mode: write finalized windows.
             .outputMode("append")
             .foreachBatch { (batch: DataFrame, _: Long) =>

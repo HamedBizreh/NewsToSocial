@@ -52,8 +52,10 @@ object StreamingElasticsearchCheck {
       val articles = KafkaReader.normalizeArticles(spark.readStream.schema(Schemas.Article).json(articlesDir.toString))
       val posts = spark.readStream.schema(Schemas.Post).json(postsDir.toString)
       val matched = KafkaReader.joinPostsToArticles(articles, KafkaReader.trackedPostLinks(posts))
-      val mapping = Seq(("a", "story"), ("b", "story"), ("c", "later")).toDF("article_id", "story_id")
-      val output = StoryWindows.countShares(StoryWindows.attachStoryIds(matched, mapping), hasPostWatermark = true)
+      val mapping = Seq(("b", "story", "Second headline"), ("a", "story", " First headline "), ("c", "later", ""))
+        .toDF("article_id", "story_id", "title")
+      val windows = StoryWindows.countShares(StoryWindows.attachStoryIds(matched, mapping), hasPostWatermark = true)
+      val output = StoryWindows.withStoryTitles(windows, mapping)
       val query = output.writeStream.outputMode("append")
         .foreachBatch { (batch: DataFrame, _: Long) =>
           EsWriter.write(StoryWindows.withWindowId(batch), index, idCol = Some("window_id"))
@@ -77,6 +79,7 @@ object StreamingElasticsearchCheck {
         docs.foreach { doc =>
           val source = doc.path("_source")
           assert(source.path("story_id").asText() == "story", source.toString)
+          assert(source.path("story_title").asText() == "First headline", source.toString)
           assert(source.path("shares").asLong() == 3, source.toString)
           assert(source.path("distinct_users").isIntegralNumber && source.path("distinct_users").asLong() == 2,
             source.toString)
