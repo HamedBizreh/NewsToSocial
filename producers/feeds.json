@@ -29,9 +29,6 @@
   "propublica": [
     "https://www.propublica.org/feeds/propublica/main"
   ],
-  "economist": [
-    "https://www.economist.com/the-world-this-week/rss.xml"
-  ],
   "cbsnews": [
     "https://www.cbsnews.com/latest/rss/main",
     "https://www.cbsnews.com/latest/rss/world",
