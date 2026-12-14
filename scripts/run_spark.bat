@@ -15,8 +15,10 @@ if "%SPARK_HOME%"=="" (
     exit /b 1
 )
 
-call sbt -batch package
-if errorlevel 1 exit /b 1
+if not "%NTS_SKIP_BUILD%"=="1" (
+    call sbt -batch package
+    if errorlevel 1 exit /b 1
+)
 
 set "CLASS=%~1"
 shift
